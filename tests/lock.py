@@ -32,7 +32,8 @@ def main():
         "cloudflared": "cloudflare/cloudflared",
     }
     check(re.fullmatch(r"[a-f0-9]{40}", versions["geoip_commit"]), "GeoIP commit")
-    for name in (*sources, "geoip"):
+    check(re.fullmatch(r"[a-f0-9]{40}", versions["aports_commit"]), "aports commit")
+    for name in (*sources, "geoip", "aports", "busybox"):
         assets = lock["assets"][name]
         arches = {"amd64", "arm64"} if name == "cloudflared" else {"any"}
         check(set(assets) == arches, f"{name} architectures")
@@ -40,6 +41,11 @@ def main():
             if name == "geoip":
                 url = ("https://raw.githubusercontent.com/Loyalsoldier/geoip/"
                        f"{versions['geoip_commit']}/geoip-only-cn-private.dat")
+            elif name == "aports":
+                url = f"https://codeload.github.com/alpinelinux/aports/tar.gz/{versions['aports_commit']}"
+            elif name == "busybox":
+                version = versions[name].split("-r")[0]
+                url = f"https://distfiles.alpinelinux.org/distfiles/v3.24/busybox-{version}.tar.bz2"
             elif name == "cloudflared":
                 url = (f"https://github.com/{sources[name]}/releases/download/"
                        f"{versions[name]}/cloudflared-linux-{arch}")

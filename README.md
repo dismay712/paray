@@ -18,6 +18,8 @@ docker buildx build --target lite --load -t paray:lite .
 
 支持 linux/amd64、linux/arm64。版本与下载摘要见 [versions.lock.json](versions.lock.json)。Xray 基于 v26.11.9，回移 [上游 #7579](https://github.com/XTLS/Xray-core/pull/7579) 的 XHTTP 会话修复。Komari Agent 基于 1.7.0。两者使用 Go 1.27.5 从源码编译，构建时应用 [本地补丁](patches/) 并校验模块。升级 Xray 时应先核对上游是否已经合入修复，再移除相应补丁和构建标记。
 
+Alpine 3.24 的 BusyBox 最低版本为 `1.37.0-r35`。如果某一架构的镜像站还没有提供修复包，构建流程使用锁定的 Alpine [打包配方](https://github.com/alpinelinux/aports/commit/6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c) 和源码离线编译、测试并签名安装。临时签名密钥和编译工具不会进入运行镜像。镜像站提供满足要求的版本后自动使用发行版包。
+
 精简 geoip.dat 单独获取，仅含 CN、PRIVATE，保留 IPv4/IPv6。
 
 ### 环境变量

@@ -52,7 +52,7 @@ jobs:
           outputs: type=oci,dest=${{ env.NAME }}.tar
           provenance: mode=max
           sbom: generator=docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
-          no-cache-filters: runtime
+          no-cache-filters: system
           cache-from: type=gha,scope=${{ env.NAME }}
           cache-to: type=gha,mode=max,scope=${{ env.NAME }}
       - name: Load native image and verify runtime

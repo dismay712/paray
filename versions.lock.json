@@ -6,7 +6,9 @@
     "xray": "v26.11.9",
     "cloudflared": "2026.12.2",
     "komari": "1.7.0",
-    "geoip_commit": "8ab0c3ed11e36face92230aebb10ef45c22c7df7"
+    "geoip_commit": "8ab0c3ed11e36face92230aebb10ef45c22c7df7",
+    "busybox": "1.37.0-r35",
+    "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c"
   },
   "assets": {
     "xray": {
@@ -35,6 +37,18 @@
       "any": {
         "url": "https://codeload.github.com/komari-monitor/komari-agent/tar.gz/refs/tags/1.7.0",
         "sha256": "9c3bce7c8cbce925a7440327124e62f82d90536e65a53234e90b89e5de59ce74"
+      }
+    },
+    "aports": {
+      "any": {
+        "url": "https://codeload.github.com/alpinelinux/aports/tar.gz/6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+        "sha256": "d8cef8fcaf10ce4c3f1138b020a4bd9de9ef8dc8adcefceff1f98f9edda28e65"
+      }
+    },
+    "busybox": {
+      "any": {
+        "url": "https://distfiles.alpinelinux.org/distfiles/v3.24/busybox-1.37.0.tar.bz2",
+        "sha256": "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4"
       }
     }
   }

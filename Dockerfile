@@ -39,7 +39,7 @@ RUN sh /build/fetch.sh geoip any /out/geoip.dat \
     && sh /build/fetch.sh cloudflared "$TARGETARCH" /out/cloudflared \
     && chmod 755 /out/cloudflared
 
-FROM ${ALPINE_IMAGE} AS runtime
+FROM ${ALPINE_IMAGE} AS system
 RUN apk upgrade --no-cache && apk add --no-cache \
         ca-certificates-bundle \
         jq \
@@ -52,6 +52,42 @@ RUN apk upgrade --no-cache && apk add --no-cache \
     && addgroup -g 10002 tunnel \
     && adduser -D -H -u 10002 -G tunnel \
         -h /run/paray/tunnel-home -s /sbin/nologin tunnel
+
+# Alpine mirrors can lag on a single architecture. Rebuild the stable
+# distribution package only while the installed version lacks its fixes.
+FROM system AS busybox-fix
+COPY versions.lock.json fetch.sh /build/
+RUN mkdir /out && if ! apk info -e "busybox>=$(jq -er .versions.busybox /build/versions.lock.json)"; then \
+        apk add --no-cache abuild build-base perl linux-headers openssl-dev utmps-dev utmps-static zip openssl git curl \
+        && adduser -D -G abuild builder \
+        && sh /build/fetch.sh aports any /tmp/aports.tar.gz \
+        && sh /build/fetch.sh busybox any /var/cache/distfiles/busybox-1.37.0.tar.bz2 \
+        && tar xzf /tmp/aports.tar.gz -C /home/builder --strip-components=1 \
+             "aports-$(jq -er .versions.aports_commit /build/versions.lock.json)/main/busybox" \
+        && chown -R builder:abuild /home/builder; \
+    fi
+# The full distribution suite requires public network access. Exercise the
+# runtime applets offline before installing the signed packages.
+RUN --network=none --mount=type=tmpfs,target=/run/keys \
+    if [ -d /home/builder/main/busybox ]; then \
+        chown builder:abuild /run/keys \
+        && ln -s /run/keys /home/builder/.abuild \
+        && su builder -c 'cd ~/main/busybox && abuild-keygen -an && abuild -d -P ~/packages validate fetch unpack prepare build rootpkg' \
+        && su builder -c 'cd ~/main/busybox/src/busybox-1.37.0/testsuite \
+            && bindir="$HOME/main/busybox/src/build-dynamic" SKIP_KNOWN_BUGS=1 \
+               ./runtest ash awk cat chmod chown cp env grep mkdir mktemp mv rm stat timeout tr' \
+        && cp /run/keys/*.pub /home/builder/packages/main/*/busybox-[0-9]*.apk \
+              /home/builder/packages/main/*/busybox-binsh-*.apk \
+              /home/builder/packages/main/*/ssl_client-*.apk /out/; \
+    fi
+
+FROM system AS runtime
+RUN --mount=from=busybox-fix,source=/out,target=/patches \
+    --mount=type=bind,source=versions.lock.json,target=/build-lock.json \
+    if ! apk info -e "busybox>=$(jq -er .versions.busybox /build-lock.json)"; then \
+        apk add --no-cache utmps-libs \
+        && apk add --no-network --keys-dir /patches /patches/*.apk; \
+    fi && apk info -e "busybox>=$(jq -er .versions.busybox /build-lock.json)"
 
 COPY --from=core /out/xray /usr/local/bin/
 COPY --from=assets /out/cloudflared /usr/local/bin/
