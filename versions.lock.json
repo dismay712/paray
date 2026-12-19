@@ -1,47 +1,40 @@
 {
-  "schema": 1,
-  "alpine": "alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a",
+  "schema": 2,
+  "alpine": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+  "golang": "golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868",
   "versions": {
-    "xray": "v26.10.31",
-    "cloudflared": "2026.10.7",
-    "komari": "1.5.11",
-    "geoip_commit": "33824131927ddbc19c540f2a301cc4ef4e123478"
+    "xray": "v26.11.9",
+    "cloudflared": "2026.12.2",
+    "komari": "1.7.0",
+    "geoip_commit": "8ab0c3ed11e36face92230aebb10ef45c22c7df7"
   },
   "assets": {
     "xray": {
-      "amd64": {
-        "url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-64.zip",
-        "sha256": "e4bd9119f50ae7c41658b1abd0679ae06f98bd864a2907ff33f2f2cf7081b214"
-      },
-      "arm64": {
-        "url": "https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-arm64-v8a.zip",
-        "sha256": "1811c8f1da0c3b6dc707ebaf1c8390e987ba39859a8f0a7aadd8526157f2ec8d"
+      "any": {
+        "url": "https://codeload.github.com/XTLS/Xray-core/tar.gz/refs/tags/v26.11.9",
+        "sha256": "d5a47bed1b85e1cdfe3cb2f88a02e2db7144f0f8bee541d20b84fafa8fdf6c8d"
       }
     },
     "geoip": {
       "any": {
-        "url": "https://raw.githubusercontent.com/Loyalsoldier/geoip/33824131927ddbc19c540f2a301cc4ef4e123478/geoip-only-cn-private.dat",
-        "sha256": "99479110e876624833a224e4adfd0da15751b006b784faf8dac6176e29fef74b"
+        "url": "https://raw.githubusercontent.com/Loyalsoldier/geoip/8ab0c3ed11e36face92230aebb10ef45c22c7df7/geoip-only-cn-private.dat",
+        "sha256": "8925adb05d5a1be26ddf057197806bc805c12c46d87ebf304ee808cffd9e8bc7"
       }
     },
     "cloudflared": {
       "amd64": {
-        "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-linux-amd64",
-        "sha256": "1f99fb518b83dec2ba8d870a7cc991d82a77e6196295a3d2754ba17ab9f91872"
+        "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64",
+        "sha256": "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2"
       },
       "arm64": {
-        "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-linux-arm64",
-        "sha256": "3df43aedc9ff291d1735b5cb576cb97e0b157488796db2e32b28aecabb445775"
+        "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64",
+        "sha256": "4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947"
       }
     },
     "komari": {
-      "amd64": {
-        "url": "https://github.com/komari-monitor/komari-agent/releases/download/1.5.11/komari-agent-linux-amd64",
-        "sha256": "78c28d89e523816baea010c0ed0714f245f508ffdaca0540f5c9f230f7053c8c"
-      },
-      "arm64": {
-        "url": "https://github.com/komari-monitor/komari-agent/releases/download/1.5.11/komari-agent-linux-arm64",
-        "sha256": "ff8e33dc12ef2b5738fa291a58498bd15dcbf8ef51966ab65fd67679a0abc87d"
+      "any": {
+        "url": "https://codeload.github.com/komari-monitor/komari-agent/tar.gz/refs/tags/1.7.0",
+        "sha256": "9c3bce7c8cbce925a7440327124e62f82d90536e65a53234e90b89e5de59ce74"
       }
     }
   }

@@ -1,0 +1,8 @@
+#!/bin/sh
+# s6 invokes finish once after every exit, including an orderly shutdown.
+set -eu
+file=/run/paray/xray-exits
+count=0
+if [ -r "$file" ]; then read -r count < "$file"; fi
+printf '%s\n' "$((count + 1))" > "$file"
+printf '[paray] Xray exited code=%s signal=%s\n' "$1" "$2" >&2

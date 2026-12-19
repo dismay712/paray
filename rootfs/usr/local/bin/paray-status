@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+pid=$(s6-svstat -o pid /run/service/xray)
+exits=0
+if [ -r /run/paray/xray-exits ]; then read -r exits < /run/paray/xray-exits; fi
+printf 'xray_exits=%s\n' "$exits"
+s6-svstat /run/service/xray
+if [ "$pid" -gt 0 ]; then
+    awk '/^VmRSS:/ {print "rss_kib=" $2} /^VmHWM:/ {print "peak_rss_kib=" $2}' "/proc/$pid/status"
+fi

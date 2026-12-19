@@ -1,0 +1,20 @@
+Backport XTLS/Xray-core@eb6971470b9bd7aeed2f95fda24b7d6cf99711da (#7579, MPL-2.0)
+--- a/transport/internet/splithttp/hub.go
++++ b/transport/internet/splithttp/hub.go
+@@ -17,2 +17,3 @@
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+@@ -54,2 +55,4 @@
+ 	isFullyConnected *done.Instance
++	// ensures at most one GET binds to uploadQueue
++	isGETBound atomic.Bool
+ }
+@@ -353,2 +356,7 @@
+ 		if sessionId != "" {
++			if !currentSession.isGETBound.CompareAndSwap(false, true) {
++				errors.LogInfo(context.Background(), "duplicate GET request on session")
++				writer.WriteHeader(http.StatusForbidden)
++				return
++			}
+ 			// after GET is done, the connection is finished. disable automatic

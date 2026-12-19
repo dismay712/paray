@@ -1,0 +1,2 @@
+# Context lines in unified diffs prepend a space to Go's leading tabs.
+patches/*.patch whitespace=-space-before-tab

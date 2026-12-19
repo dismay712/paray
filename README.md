@@ -16,7 +16,7 @@ docker buildx build --target lite --load -t paray:lite .
 | full / latest | Xray、cloudflared、Komari |
 | lite | Xray、cloudflared |
 
-支持 linux/amd64、linux/arm64。
+支持 linux/amd64、linux/arm64。版本与下载摘要见 [versions.lock.json](versions.lock.json)。Xray 基于 v26.11.9，回移 [上游 #7579](https://github.com/XTLS/Xray-core/pull/7579) 的 XHTTP 会话修复。Komari Agent 基于 1.7.0。两者使用 Go 1.27.5 从源码编译，构建时应用 [本地补丁](patches/) 并校验模块。升级 Xray 时应先核对上游是否已经合入修复，再移除相应补丁和构建标记。
 
 精简 geoip.dat 单独获取，仅含 CN、PRIVATE，保留 IPv4/IPv6。
 
@@ -26,15 +26,24 @@ docker buildx build --target lite --load -t paray:lite .
 | ------------ | ------------------------------------------------------------ |
 | WEBJS_UUID   | `vless` 的 `UUID` 参数                                       |
 | WEBJS_DECR   | `vless` 的 `decryption` 参数，未设置或为空时使用 `none`   |
+| XRAY_LOG_LEVEL | 可选 `none`（默认）、`error`、`warning`，始终关闭访问日志，启用 IP 掩码 |
 | TUNNEL_TOKEN | 可选，设置后启动 cloudflared |
 | TUNNEL_ENABLED | 默认 true；false 可显式停用 Tunnel |
 | TUNNEL_TRANSPORT_PROTOCOL | cloudflared 到 Cloudflare 边缘的协议，可选 `http2`（默认）、`auto` 或 `quic` |
-| KOMARI_ENDPOINT | 可选，Komari 面板地址 |
+| KOMARI_ENDPOINT | 可选，Komari 面板地址，必须使用 HTTPS |
 | KOMARI_TOKEN | 启用 Komari 时与 endpoint 一起提供 |
+| KOMARI_REMOTE_CONTROL | 默认 `false`，显式设为 `true` 才允许面板远程控制容器内的 root Agent |
 
 lite 镜像如果配置了 Komari 凭据会在初始化时报错。
 
 两种镜像均在提供 Tunnel Token 后启动 cloudflared。full 镜像在同时提供 Komari 的 endpoint 和 token 后启动 Agent。
+
+#### 升级与权限
+
+- **Komari 仍以容器 root 运行。** 如果之前使用面板终端或命令任务，请确认面板可信，再设置 `KOMARI_REMOTE_CONTROL=true`。监控上报无需开启远程控制。面板 URL 必须以 `https://` 开头，Agent 校验证书并禁用自动更新。启用远程控制时，面板能以 root 权限访问容器内其他服务的凭据。Agent 1.7.0 也支持向已认证面板返回自身启动配置。
+- Xray 使用 UID 10001，cloudflared 使用 UID 10002。生成的配置与 Tunnel 令牌分别只允许对应服务和 root 读取。Komari 配置仅供 root 读取。服务启动时清理继承的环境变量。
+- `WEBJS_UUID`、`WEBJS_DECR`、`TUNNEL_TOKEN`、`KOMARI_ENDPOINT`、`KOMARI_TOKEN` 均可使用同名的 `_FILE` 变量指向密钥文件，例如 `TUNNEL_TOKEN_FILE=/run/secrets/tunnel`。原文件应只允许 root 读取，同一参数不要同时设置值和文件路径。直接注入环境变量时，平台管理者仍可查看容器初始环境。
+- 在容器内运行 `paray-status` 查看 Xray 进程状态、退出次数及当前进程的内存峰值。退出计数包含主动重启，在 `/run/paray` 被清理后重置。诊断日志仍可能包含域名等信息，排障后建议恢复 `none`。
 
 ### 配置
 
@@ -44,6 +53,8 @@ lite 镜像如果配置了 Komari 凭据会在初始化时报错。
 | --- | --- | --- |
 | PaaS 直连 | 在平台上启用 HTTPS 入口，将请求转发到容器的 HTTP 端口 `8488` | `paas.example.com` |
 | Cloudflare Tunnel | 在 Tunnel 的公开应用路由中绑定域名，Service 选 `HTTP`，URL 填 `127.0.0.1:8488`，关闭 `HTTP/2 to origin` | `tunnel.example.com` |
+
+仅公开原有端口 `8488`，保留 XHTTP 路径 `/api/v1/chat/completions/`。入口转发须允许该路径下的会话子路径。请使用独立随机 UUID，示例 UUID 仅供演示。
 
 当前镜像中的 cloudflared 和 Xray 通过容器内的 HTTP 连接。客户端到 Cloudflare 边缘仍可使用 TLS 和 `h2`。若要比较隧道传输性能，可在允许出站 UDP 7844 的 PaaS 上试用 `TUNNEL_TRANSPORT_PROTOCOL=auto`。cloudflared 会尝试 QUIC，无法建立 UDP 连接时回退到 HTTP/2。保持客户端、入口域名和测试目标一致，比较首字节延迟、持续上传吞吐和断流次数。[Cloudflare 运行参数](https://developers.cloudflare.com/tunnel/reference/run-parameters/#protocol) · [回源参数](https://developers.cloudflare.com/tunnel/reference/origin-parameters/#http2origin)
 
@@ -180,3 +191,21 @@ PaaS 的 HTTPS 入口如果仅支持 HTTP/1.1，请将此示例中的 `alpn` 改
     x-padding-key: _cid
     x-padding-bytes: "32-128"
 ```
+
+### 验证与发布
+
+在 Linux 上安装 Docker、Python 3、curl 和 OpenSSL 后，运行下列命令检查本地构建的两个镜像。测试使用本机回环地址，需保证 8488 端口空闲。
+
+~~~sh
+python3 tests/lock.py
+for variant in full lite; do
+    sh tests/runtime.sh "paray:$variant" "$variant" || exit 1
+    python3 tests/xhttp_smoke.py "paray:$variant" || exit 1
+done
+~~~
+
+运行时测试在隔离网络中检查凭据权限、私网路由和服务重启。传输测试使用临时证书模拟 TLS 终止，分别验证两份客户端示例的 HTTP/2 和 2 MiB 上传下载。真实 PaaS 或 Tunnel 的连通性须在部署环境确认。cloudflared 2026.12.2 要求到 Cloudflare 边缘的连接支持 TLS 1.3。
+
+CI 在 amd64 和 arm64 原生运行器上分别构建、测试并扫描。Trivy 报告高危或严重漏洞时阻止发布。工作流每周检查上游版本，也可以运行 `python3 tests/lock.py --upstream`。手动复核依赖变更后，随 PR 同步锁文件、Dockerfile 和补丁。
+
+推送 `v*` 标签或手动选择发布时，发布任务复用已验证的 OCI 归档，保留 SBOM 和构建来源证明，通过 GitHub OIDC 和 Cosign 签署多架构镜像索引。发布任务需要 Docker Hub 推送凭据及 GitHub Actions 的 `id-token: write` 权限。

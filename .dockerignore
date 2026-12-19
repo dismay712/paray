@@ -6,3 +6,5 @@
 !config.json
 !rootfs/
 !rootfs/**
+!patches/
+!patches/*.patch

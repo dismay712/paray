@@ -2,10 +2,10 @@
 
 exec 2>&1
 
-exec s6-setuidgid paray \
+exec s6-setuidgid tunnel \
     env -i \
     PATH=/usr/local/bin:/usr/bin:/bin \
-    HOME=/run/paray/home \
+    HOME=/run/paray/tunnel-home \
     /usr/local/bin/cloudflared \
     --no-autoupdate \
     tunnel \

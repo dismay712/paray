@@ -1,4 +1,4 @@
-"""Run on Linux with Docker, curl, and the image supplied on the command line."""
+"""Run on Linux with Docker, curl, OpenSSL, and the image supplied on the command line."""
 
 import json
 import os
@@ -12,6 +12,8 @@ import tempfile
 import threading
 import time
 import uuid
+
+from tls_ingress import ingress
 
 
 class Echo(BaseHTTPRequestHandler):
@@ -27,7 +29,7 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True).strip()
 
 
-def test_image(image, directory, origin_port):
+def test_image(image, directory, origin_port, client, tls_port):
     user_id = str(uuid.uuid4())
     server = json.loads(Path("config.json").read_text())
     server["inbounds"][0]["listen"] = "127.0.0.1"
@@ -44,14 +46,9 @@ def test_image(image, directory, origin_port):
     server_file = directory / "server.json"
     server_file.write_text(json.dumps(server))
 
-    example = re.search(r"^```json\n(.*?)\n```$", Path("README.md").read_text(), re.M | re.S)
-    client = json.loads(example.group(1))
     outbound = client["outbounds"][0]
-    outbound["settings"].update(address="127.0.0.1", port=8488, id=user_id, encryption="none")
-    # TLS normally terminates at the public ingress. Exercise the documented
-    # XHTTP transport directly against the container's plaintext listener.
-    outbound["streamSettings"]["security"] = "none"
-    outbound["streamSettings"].pop("tlsSettings", None)
+    outbound["streamSettings"]["tlsSettings"]["useSystemCA"] = True
+    outbound["settings"].update(address="127.0.0.1", port=tls_port, id=user_id, encryption="none")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         socks_port = sock.getsockname()[1]
@@ -61,7 +58,8 @@ def test_image(image, directory, origin_port):
 
     container = docker("run", "-d", "--network", "host", "-e", f"WEBJS_UUID={user_id}",
                        "-v", f"{server_file}:/etc/paray/config.json:ro",
-                       "-v", f"{client_file}:/tmp/client.json:ro", image)
+                       "-v", f"{client_file}:/tmp/client.json:ro",
+                       "-v", f"{directory / 'cert.pem'}:/tmp/ca.pem:ro", image)
     try:
         for _ in range(30):
             if subprocess.run(["docker", "exec", container, "healthcheck"],
@@ -77,7 +75,7 @@ def test_image(image, directory, origin_port):
             if state != "false false":
                 raise RuntimeError(f"{service} should be down with restart disabled: {state}")
 
-        docker("exec", "-d", container, "sh", "-c",
+        docker("exec", "-d", "-e", "SSL_CERT_FILE=/tmp/ca.pem", container, "sh", "-c",
                "exec xray run -config /tmp/client.json >/tmp/client.log 2>&1")
         payload = os.urandom(2 * 1024 * 1024)
         upload = directory / "upload.bin"
@@ -91,6 +89,10 @@ def test_image(image, directory, origin_port):
         ])
         if response != payload:
             raise RuntimeError("XHTTP echo differed from the uploaded payload")
+        status = docker("exec", container, "paray-status")
+        if "xray_exits=0" not in status or "peak_rss_kib=" not in status:
+            raise RuntimeError(status)
+        print(outbound["streamSettings"]["tlsSettings"]["serverName"], status)
     except Exception:
         subprocess.run(["docker", "logs", container])
         subprocess.run(["docker", "exec", container, "sh", "-c",
@@ -104,6 +106,13 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Echo) as origin:
         threading.Thread(target=origin.serve_forever, daemon=True).start()
         try:
-            test_image(sys.argv[1], Path(tmp), origin.server_port)
+            examples = re.findall(r"^```json\n(.*?)\n```$", Path("README.md").read_text(), re.M | re.S)
+            if len(examples) != 2:
+                raise RuntimeError("Expected both README client examples")
+            for example in examples:
+                client = json.loads(example)
+                hostname = client["outbounds"][0]["settings"]["address"]
+                with ingress(Path(tmp), hostname) as tls_port:
+                    test_image(sys.argv[1], Path(tmp), origin.server_port, client, tls_port)
         finally:
             origin.shutdown()
