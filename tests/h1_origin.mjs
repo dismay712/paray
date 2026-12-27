@@ -1,9 +1,16 @@
 // Local test fixture only. Accept TLS + h2 and forward to Xray using HTTP/1.1.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { request } from 'node:http';
 import { createSecureServer } from 'node:http2';
 
 const [cert, key, delay] = process.argv.slice(2);
+// One bridge per test client. Detect direct fallback to the loopback echo service.
+const stats = {gets: 0, posts: 0, bytes: 0};
+process.on('SIGTERM', () => {
+  writeFileSync(join(dirname(cert), 'bridge.json'), JSON.stringify(stats));
+  process.exit(0);
+});
 const hop = new Set(['connection', 'keep-alive', 'proxy-connection',
                      'transfer-encoding', 'upgrade', 'te', 'trailer']);
 function endToEnd(headers) {
@@ -13,6 +20,11 @@ function endToEnd(headers) {
 
 const server = createSecureServer({cert: readFileSync(cert), key: readFileSync(key)});
 server.on('request', (incoming, outgoing) => {
+  if (incoming.method === 'GET') stats.gets++;
+  if (incoming.method === 'POST') {
+    stats.posts++;
+    incoming.on('data', chunk => { stats.bytes += chunk.length; });
+  }
   const headers = endToEnd(incoming.headers);
   headers.host = incoming.headers[':authority'];
   const upstream = request({

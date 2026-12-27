@@ -69,8 +69,7 @@ jobs:
           docker run --rm -v "$PWD/scan.tar:/scan.tar:ro" \
             aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
             image --input /scan.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1
-      # Local PR checks only. The bridge and both clients use the candidate
-      # server on port 8488, so run them serially and report failures separately.
+      # PR-only suites use port 8488 in turn. Report failures independently.
       - name: Set up Node.js for the XHTTP bridge
         id: bridge
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.runtime.outcome == 'success' }}
@@ -102,6 +101,18 @@ jobs:
         if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
         timeout-minutes: 3
         run: python3 tests/xhttp_smoke.py "paray:$NAME" --h1-origin
+      - name: Install YAML support for the documented Clash profile
+        id: clash
+        if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
+        run: sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: XHTTP - Mihomo and FlClash Concord HTTP/1.1 echo
+        if: ${{ !cancelled() && steps.clash.outcome == 'success' }}
+        timeout-minutes: 6
+        run: /usr/bin/python3 tests/clash_smoke.py "paray:$NAME" --cache "$RUNNER_TEMP/paray-clients"
+      - name: XHTTP - Mihomo and FlClash Concord rate-limited uploads
+        if: ${{ !cancelled() && steps.clash.outcome == 'success' }}
+        timeout-minutes: 13
+        run: /usr/bin/python3 tests/clash_smoke.py "paray:$NAME" --cache "$RUNNER_TEMP/paray-clients" --long
       - name: XHTTP - rate-limited upload with PR base client
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         timeout-minutes: 5

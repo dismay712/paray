@@ -212,16 +212,27 @@ CI 在 amd64 和 arm64 原生运行器上分别构建、测试并扫描。Trivy 
 
 推送 `v*` 标签或手动选择发布时，发布任务复用已验证的 OCI 归档，保留 SBOM 和构建来源证明，通过 GitHub OIDC 和 Cosign 签署多架构镜像索引。发布任务需要 Docker Hub 推送凭据及 GitHub Actions 的 `id-token: write` 权限。
 
-### 可选的 XHTTP 升级测试
+### XHTTP 升级测试
 
-在 Linux 上先按上面的步骤构建候选镜像。旧客户端对照测试还需将旧版 paray 镜像保存在本机。以下示例假设候选镜像叫 `paray:lite`，旧镜像叫 `paray:baseline`。请把镜像名换成实际值。
+PR 工作流在四组镜像上分别运行以下测试。手动复现时，在 Linux 上先按上面的步骤构建候选镜像。旧客户端对照测试还需将旧版 paray 镜像保存在本机。以下示例假设候选镜像叫 `paray:lite`，旧镜像叫 `paray:baseline`。请把镜像名换成实际值。
 
 ~~~sh
 python3 tests/xhttp_smoke.py paray:lite --h1-origin
 python3 tests/xhttp_smoke.py paray:lite --h1-origin --long --client-image paray:baseline
-python3 tests/xhttp_smoke.py paray:lite --h1-origin --long
+python3 tests/xhttp_smoke.py paray:lite --h1-origin --long --client-image paray:lite
 ~~~
 
 - `--h1-origin` 使用第二份 Xray 示例，由本地 Node.js 22 或更高版本终止 TLS，把客户端的 HTTP/2 请求转为 HTTP/1.1 回源。只使用标准模块，监听本机回环地址。测试不连接 Cloudflare，也不需要 Tunnel 令牌。
 - `--long` 以 100 KiB/s 上传 10 MiB，校验接收端返回的 SHA-256。仅在临时客户端里把每个 POST 限制为 4 KiB，让一次上传至少产生 2560 个 POST，覆盖多次 XMUX 切换。每次上传约需 102 秒。和 `--h1-origin` 合用时，代理还会将 POST 响应推迟 100 毫秒，以便观察连接复用切换时的行为。此项不模拟接收端持续慢读或内存耗尽。
 - `--client-image` 只切换客户端内核。请分别记录两次长上传的结果和服务端的 `peak_rss_kib`、`xray_exits`。真实隧道还需用单独的测试域名和 Tunnel 验证。
+
+#### Mihomo 与 FlClash 的 Concord 内核
+
+在 Linux amd64 或 arm64 上，另需 Python 3.11+、PyYAML 和 dpkg-deb。测试从 GitHub 官方发布包获取 Mihomo v1.19.32 以及 FlClash 0.9.6 和 0.9.7 内置的 FlClashCore。下载地址与 SHA-256 固定在 [tests/clients.lock.json](tests/clients.lock.json)。仅解包并运行 Linux 核心，不安装桌面应用。
+
+~~~sh
+python3 tests/clash_smoke.py paray:lite
+python3 tests/clash_smoke.py paray:lite --long
+~~~
+
+三款客户端并行连接同一候选服务端，各自使用独立的回环端口、TLS 证书指纹和 HTTP/2 转 HTTP/1.1 代理。配置取自上面的 Cloudflare-Tunnel 节点。短测校验 2 MiB 回显，长测校验 10 MiB 上传摘要，并核实每个客户端实际通过代理的字节数和至少 2560 个 POST。长测沿用 4 KiB 分片上限和 100 ms 响应延迟，100 KiB/s 是上传限速上限，串行等待响应的内核允许用时最多 600 秒。结果仅覆盖本地内核互通，不包含图形界面、移动端 VPN 或真实 Tunnel。
