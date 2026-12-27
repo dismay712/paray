@@ -1,5 +1,7 @@
 """Run on Linux with Docker, curl, OpenSSL, and the image supplied on the command line."""
 
+import argparse
+import hashlib
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -7,7 +9,6 @@ from pathlib import Path
 import re
 import socket
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -19,6 +20,8 @@ from tls_ingress import ingress
 class Echo(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/digest":
+            body = hashlib.sha256(body).digest()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -29,7 +32,7 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True).strip()
 
 
-def test_image(image, directory, origin_port, client, tls_port):
+def test_image(image, directory, origin_port, client, tls_port, args):
     user_id = str(uuid.uuid4())
     server = json.loads(Path("config.json").read_text())
     server["inbounds"][0]["listen"] = "127.0.0.1"
@@ -48,6 +51,10 @@ def test_image(image, directory, origin_port, client, tls_port):
 
     outbound = client["outbounds"][0]
     outbound["streamSettings"]["tlsSettings"]["useSystemCA"] = True
+    if args.long:
+        # Exercise repeated XMUX rotation regardless of curl's write size.
+        # 10 MiB / 4 KiB = at least 2560 POSTs. Only the test client changes.
+        outbound["streamSettings"]["xhttpSettings"]["scMaxEachPostBytes"] = 4096
     outbound["settings"].update(address="127.0.0.1", port=tls_port, id=user_id, encryption="none")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -56,6 +63,7 @@ def test_image(image, directory, origin_port, client, tls_port):
     client_file = directory / "client.json"
     client_file.write_text(json.dumps(client))
 
+    peer = None
     container = docker("run", "-d", "--network", "host", "-e", f"WEBJS_UUID={user_id}",
                        "-v", f"{server_file}:/etc/paray/config.json:ro",
                        "-v", f"{client_file}:/tmp/client.json:ro",
@@ -75,44 +83,67 @@ def test_image(image, directory, origin_port, client, tls_port):
             if state != "false false":
                 raise RuntimeError(f"{service} should be down with restart disabled: {state}")
 
-        docker("exec", "-d", "-e", "SSL_CERT_FILE=/tmp/ca.pem", container, "sh", "-c",
-               "exec xray run -config /tmp/client.json >/tmp/client.log 2>&1")
-        payload = os.urandom(2 * 1024 * 1024)
+        if args.client_image:
+            peer = docker("run", "-d", "--pull=never", "--network", "host",
+                          "-e", "SSL_CERT_FILE=/tmp/ca.pem",
+                          "-v", f"{client_file}:/tmp/client.json:ro",
+                          "-v", f"{directory / 'cert.pem'}:/tmp/ca.pem:ro",
+                          "--entrypoint", "/usr/local/bin/xray", args.client_image,
+                          "run", "-config", "/tmp/client.json")
+        else:
+            docker("exec", "-d", "-e", "SSL_CERT_FILE=/tmp/ca.pem", container, "sh", "-c",
+                   "exec xray run -config /tmp/client.json >/tmp/client.log 2>&1")
+        payload = os.urandom((10 if args.long else 2) * 1024 * 1024)
+        path = "digest" if args.long else "echo"
+        expected = hashlib.sha256(payload).digest() if args.long else payload
+        limits = ["--max-time", "180", "--limit-rate", "100K"] if args.long else ["--max-time", "30"]
         upload = directory / "upload.bin"
         upload.write_bytes(payload)
         response = subprocess.check_output([
-            "curl", "--silent", "--show-error", "--fail", "--max-time", "30",
+            "curl", "--silent", "--show-error", "--fail", *limits,
             "--retry", "5", "--retry-delay", "1", "--retry-connrefused", "--retry-max-time", "10",
             "--noproxy", "", "--proxy", f"socks5h://127.0.0.1:{socks_port}",
             "--header", "Expect:", "--data-binary", f"@{upload}",
-            f"http://127.0.0.1:{origin_port}/echo",
+            f"http://127.0.0.1:{origin_port}/{path}",
         ])
-        if response != payload:
-            raise RuntimeError("XHTTP echo differed from the uploaded payload")
+        if response != expected:
+            raise RuntimeError("XHTTP payload verification failed")
         status = docker("exec", container, "paray-status")
         if "xray_exits=0" not in status or "peak_rss_kib=" not in status:
             raise RuntimeError(status)
         print(outbound["streamSettings"]["tlsSettings"]["serverName"], status)
     except Exception:
         subprocess.run(["docker", "logs", container])
+        if peer:
+            subprocess.run(["docker", "logs", peer])
+        subprocess.run(["docker", "exec", container, "paray-status"])
         subprocess.run(["docker", "exec", container, "sh", "-c",
                         "test ! -f /tmp/client.log || cat /tmp/client.log"])
         raise
     finally:
-        docker("rm", "-f", container)
+        docker("rm", "-f", container, *([peer] if peer else []))
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", help="Server image, also the default client")
+    parser.add_argument("--client-image", help="Use another local paray image for the client")
+    parser.add_argument("--h1-origin", action="store_true",
+                        help="Use the Tunnel example through a local h2 to HTTP/1.1 bridge (Node.js 22+)")
+    parser.add_argument("--long", action="store_true",
+                        help="Upload 10 MiB at 100 KiB/s with 4 KiB POSTs and verify SHA-256")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Echo) as origin:
         threading.Thread(target=origin.serve_forever, daemon=True).start()
         try:
             examples = re.findall(r"^```json\n(.*?)\n```$", Path("README.md").read_text(), re.M | re.S)
             if len(examples) != 2:
                 raise RuntimeError("Expected both README client examples")
-            for example in examples:
+            for example in (examples[1:] if args.h1_origin else examples):
                 client = json.loads(example)
                 hostname = client["outbounds"][0]["settings"]["address"]
-                with ingress(Path(tmp), hostname) as tls_port:
-                    test_image(sys.argv[1], Path(tmp), origin.server_port, client, tls_port)
+                with ingress(Path(tmp), hostname, h1_origin=args.h1_origin,
+                             delay_ms=100 if args.long else 0) as tls_port:
+                    test_image(args.image, Path(tmp), origin.server_port, client, tls_port, args)
         finally:
             origin.shutdown()

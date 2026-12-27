@@ -211,3 +211,17 @@ done
 CI 在 amd64 和 arm64 原生运行器上分别构建、测试并扫描。Trivy 报告高危或严重漏洞时阻止发布。工作流每周检查上游版本，也可以运行 `python3 tests/lock.py --upstream`。手动复核依赖变更后，随 PR 同步锁文件、Dockerfile 和补丁。
 
 推送 `v*` 标签或手动选择发布时，发布任务复用已验证的 OCI 归档，保留 SBOM 和构建来源证明，通过 GitHub OIDC 和 Cosign 签署多架构镜像索引。发布任务需要 Docker Hub 推送凭据及 GitHub Actions 的 `id-token: write` 权限。
+
+### 可选的 XHTTP 升级测试
+
+在 Linux 上先按上面的步骤构建候选镜像。旧客户端对照测试还需将旧版 paray 镜像保存在本机。以下示例假设候选镜像叫 `paray:lite`，旧镜像叫 `paray:baseline`。请把镜像名换成实际值。
+
+~~~sh
+python3 tests/xhttp_smoke.py paray:lite --h1-origin
+python3 tests/xhttp_smoke.py paray:lite --h1-origin --long --client-image paray:baseline
+python3 tests/xhttp_smoke.py paray:lite --h1-origin --long
+~~~
+
+- `--h1-origin` 使用第二份 Xray 示例，由本地 Node.js 22 或更高版本终止 TLS，把客户端的 HTTP/2 请求转为 HTTP/1.1 回源。只使用标准模块，监听本机回环地址。测试不连接 Cloudflare，也不需要 Tunnel 令牌。
+- `--long` 以 100 KiB/s 上传 10 MiB，校验接收端返回的 SHA-256。仅在临时客户端里把每个 POST 限制为 4 KiB，让一次上传至少产生 2560 个 POST，覆盖多次 XMUX 切换。每次上传约需 102 秒。和 `--h1-origin` 合用时，代理还会将 POST 响应推迟 100 毫秒，以便观察连接复用切换时的行为。此项不模拟接收端持续慢读或内存耗尽。
+- `--client-image` 只切换客户端内核。请分别记录两次长上传的结果和服务端的 `peak_rss_kib`、`xray_exits`。真实隧道还需用单独的测试域名和 Tunnel 验证。

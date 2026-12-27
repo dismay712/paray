@@ -1,0 +1,41 @@
+// Local test fixture only. Accept TLS + h2 and forward to Xray using HTTP/1.1.
+import { readFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { createSecureServer } from 'node:http2';
+
+const [cert, key, delay] = process.argv.slice(2);
+const hop = new Set(['connection', 'keep-alive', 'proxy-connection',
+                     'transfer-encoding', 'upgrade', 'te', 'trailer']);
+function endToEnd(headers) {
+  return Object.fromEntries(Object.entries(headers)
+    .filter(([name]) => !name.startsWith(':') && !hop.has(name)));
+}
+
+const server = createSecureServer({cert: readFileSync(cert), key: readFileSync(key)});
+server.on('request', (incoming, outgoing) => {
+  const headers = endToEnd(incoming.headers);
+  headers.host = incoming.headers[':authority'];
+  const upstream = request({
+    host: '127.0.0.1', port: 8488, method: incoming.method, path: incoming.url, headers,
+  }, response => {
+    response.on('error', () => outgoing.destroy());
+    outgoing.on('close', () => response.destroy());
+    const forward = () => {
+      if (outgoing.destroyed) return;
+      outgoing.writeHead(response.statusCode, endToEnd(response.headers));
+      outgoing.flushHeaders(); // The downlink can be idle until the first upload.
+      response.pipe(outgoing);
+    };
+    // Hold POST replies in the long test so some are in flight during XMUX rotation.
+    if (incoming.method === 'POST' && Number(delay)) setTimeout(forward, Number(delay));
+    else forward();
+  });
+  upstream.on('error', () => {
+    if (!outgoing.headersSent && !outgoing.destroyed) outgoing.writeHead(502).end();
+    else outgoing.destroy();
+  });
+  incoming.on('error', () => upstream.destroy());
+  outgoing.on('close', () => upstream.destroy());
+  incoming.pipe(upstream);
+});
+server.listen(0, '127.0.0.1', () => console.log(server.address().port));
