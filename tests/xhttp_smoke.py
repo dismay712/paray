@@ -40,7 +40,7 @@ def test_image(image, directory, origin_port, client, tls_port):
         "type": "field", **echo_target, "outboundTag": "direct",
     })
     direct = next(out for out in server["outbounds"] if out["tag"] == "direct")
-    direct.setdefault("settings", {}).setdefault("finalRules", []).insert(0, {
+    direct.setdefault("settings", {}).setdefault("firewall", []).insert(0, {
         "action": "allow", **echo_target,
     })
     server_file = directory / "server.json"

@@ -8,17 +8,16 @@ ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 WORKDIR /src
 
 FROM builder AS core
-COPY patches/xray-*.patch /build/
+COPY patches/xray-modules.patch /build/
 RUN sh /build/fetch.sh xray any /tmp/xray.tar.gz \
     && tar -xzf /tmp/xray.tar.gz --strip-components=1 \
-    && patch --fuzz=0 -p1 < /build/xray-7579.patch \
     && patch --fuzz=0 -p1 < /build/xray-modules.patch \
     && go mod download && go mod verify
 ARG TARGETARCH
 RUN --network=none --mount=type=cache,target=/root/.cache/go-build \
     go test -buildvcs=false -mod=readonly ./transport/internet/splithttp \
     && GOARCH="$TARGETARCH" go build -mod=readonly -trimpath -buildvcs=false \
-        -ldflags="-s -w -X github.com/xtls/xray-core/core.build=paray-7579" -o /out/xray ./main
+        -ldflags="-s -w -X github.com/xtls/xray-core/core.build=paray" -o /out/xray ./main
 
 FROM builder AS agent
 COPY patches/komari-modules.patch /build/
