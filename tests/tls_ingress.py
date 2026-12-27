@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import contextmanager
+from pathlib import Path
 import ssl
 import subprocess
 import threading
@@ -24,13 +25,25 @@ async def relay(reader, writer):
 
 
 @contextmanager
-def ingress(directory, hostname):
+def ingress(directory, hostname, *, h1_origin=False, delay_ms=0):
     cert, key = directory / "cert.pem", directory / "key.pem"
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
         "-subj", f"/CN={hostname}", "-addext", f"subjectAltName=DNS:{hostname}",
         "-keyout", key, "-out", cert,
     ], check=True, stderr=subprocess.DEVNULL)
+    if h1_origin:
+        bridge = Path(__file__).with_name("h1_origin.mjs")
+        with subprocess.Popen(["node", bridge, cert, key, str(delay_ms)],
+                              stdout=subprocess.PIPE, text=True) as proc:
+            try:
+                line = proc.stdout.readline()
+                if not line:
+                    raise RuntimeError("Local HTTP/1.1 bridge failed to start")
+                yield int(line)
+            finally:
+                proc.terminate()
+        return
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     context.set_alpn_protocols(["h2"])

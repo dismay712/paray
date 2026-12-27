@@ -16,7 +16,7 @@ docker buildx build --target lite --load -t paray:lite .
 | full / latest | Xray、cloudflared、Komari |
 | lite | Xray、cloudflared |
 
-支持 linux/amd64、linux/arm64。版本与下载摘要见 [versions.lock.json](versions.lock.json)。Xray 基于 v26.11.9，回移 [上游 #7579](https://github.com/XTLS/Xray-core/pull/7579) 的 XHTTP 会话修复。Komari Agent 基于 1.7.0。两者使用 Go 1.27.5 从源码编译，构建时应用 [本地补丁](patches/) 并校验模块。升级 Xray 时应先核对上游是否已经合入修复，再移除相应补丁和构建标记。
+支持 linux/amd64、linux/arm64。版本与下载摘要见 [versions.lock.json](versions.lock.json)。Xray 基于 v26.12.22，已包含 [上游 #7579](https://github.com/XTLS/Xray-core/pull/7579) 的 XHTTP 会话修复。Komari Agent 基于 1.7.0。两者使用 Go 1.27.5 从源码编译，构建时应用 [本地补丁](patches/) 并校验模块。Xray 的依赖补丁保留 Pion DTLS v3.1.14 及其 transport/v5 依赖。升级时请对照上游的 go.mod 和 go.sum 重新核对补丁。
 
 Alpine 3.24 的 BusyBox 最低版本为 `1.37.0-r35`。如果某一架构的镜像站还没有提供修复包，构建流程使用锁定的 Alpine [打包配方](https://github.com/alpinelinux/aports/commit/6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c) 和源码离线编译、测试并签名安装。临时签名密钥和编译工具不会进入运行镜像。镜像站提供满足要求的版本后自动使用发行版包。
 
@@ -211,3 +211,42 @@ done
 CI 在 amd64 和 arm64 原生运行器上分别构建、测试并扫描。Trivy 报告高危或严重漏洞时阻止发布。工作流每周检查上游版本，也可以运行 `python3 tests/lock.py --upstream`。手动复核依赖变更后，随 PR 同步锁文件、Dockerfile 和补丁。
 
 推送 `v*` 标签或手动选择发布时，发布任务复用已验证的 OCI 归档，保留 SBOM 和构建来源证明，通过 GitHub OIDC 和 Cosign 签署多架构镜像索引。发布任务需要 Docker Hub 推送凭据及 GitHub Actions 的 `id-token: write` 权限。
+
+### XHTTP 升级测试
+
+PR 工作流在四组镜像上分别运行以下测试。手动复现时，在 Linux 上先按上面的步骤构建候选镜像。旧客户端对照测试还需将旧版 paray 镜像保存在本机。以下示例假设候选镜像叫 `paray:lite`，旧镜像叫 `paray:baseline`。请把镜像名换成实际值。
+
+~~~sh
+python3 tests/xhttp_smoke.py paray:lite --h1-origin
+python3 tests/xhttp_smoke.py paray:lite --h1-origin --long --client-image paray:baseline
+python3 tests/xhttp_smoke.py paray:lite --h1-origin --long --client-image paray:lite
+~~~
+
+- `--h1-origin` 使用第二份 Xray 示例，由本地 Node.js 22 或更高版本终止 TLS，把客户端的 HTTP/2 请求转为 HTTP/1.1 回源。只使用标准模块，监听本机回环地址。测试不连接 Cloudflare，也不需要 Tunnel 令牌。
+- `--long` 以 100 KiB/s 上传 10 MiB，校验接收端返回的 SHA-256。仅在临时客户端里把每个 POST 限制为 4 KiB，让一次上传至少产生 2560 个 POST，覆盖多次 XMUX 切换。每次上传约需 102 秒。和 `--h1-origin` 合用时，代理还会将 POST 响应推迟 100 毫秒，以便观察连接复用切换时的行为。此项不模拟接收端持续慢读或内存耗尽。
+- `--client-image` 只切换客户端内核。请分别记录两次长上传的结果和服务端的 `peak_rss_kib`、`xray_exits`。真实隧道还需用单独的测试域名和 Tunnel 验证。
+
+#### Mihomo 与 FlClash 的 Concord 内核
+
+在 Linux amd64 或 arm64 上，另需 Python 3.11+、PyYAML 和 dpkg-deb。测试从 GitHub 官方发布包获取 Mihomo v1.19.32 以及 FlClash 0.9.6 和 0.9.7 内置的 FlClashCore。下载地址与 SHA-256 固定在 [tests/clients.lock.json](tests/clients.lock.json)。仅解包并运行 Linux 核心，不安装桌面应用。
+
+~~~sh
+python3 tests/clash_smoke.py paray:lite
+python3 tests/clash_smoke.py paray:lite --long
+~~~
+
+三款客户端并行连接同一候选服务端，各自使用独立的回环端口、TLS 证书指纹和 HTTP/2 转 HTTP/1.1 代理。配置取自上面的 Cloudflare-Tunnel 节点。短测校验 2 MiB 回显，长测校验 10 MiB 上传摘要，并核实每个客户端实际通过代理的字节数和至少 2560 个 POST。长测沿用 4 KiB 分片上限和 100 ms 响应延迟，100 KiB/s 是上传限速上限，串行等待响应的内核允许用时最多 600 秒。结果仅覆盖本地内核互通，不包含图形界面、移动端 VPN 或真实 Tunnel。
+
+#### 默认分片吞吐和低内存持续传输
+
+PR 的 `xhttp-perf` 在独立的 amd64 和 arm64 运行器上分别测试三个 Linux 内核。服务端为本次 PR 的 lite 镜像，使用上面的 HTTP/2 转 HTTP/1.1 代理。客户端沿用示例中的 `packet-up`，不覆盖分片大小。可将下列命令中的 `mihomo-1.19.32` 换成 `flclash-0.9.6` 或 `flclash-0.9.7`。
+
+~~~sh
+python3 tests/xhttp_perf.py paray:lite mihomo-1.19.32
+python3 tests/xhttp_perf.py paray:lite mihomo-1.19.32 --memory-mib 128
+python3 tests/xhttp_perf.py paray:lite mihomo-1.19.32 --memory-mib 64
+~~~
+
+- 吞吐测试不限制速率，先上传再下载，每个方向各传 3 次 32 MiB。以有效载荷除以 curl 总耗时，取中位数。分别测量无额外延迟和每个 POST 响应延迟 100 ms 的情况，后者仅模拟回包等待时间。记录代理实际收到的最大 POST 请求体，运行器间的差异会影响结果。
+- 持续测试仅限制服务端容器，使用 cgroup v2、1 核、指定的内存上限和零交换空间。上传和下载并发进行，每个方向各 192 MiB，curl 各限速 1 MiB/s，要求两条传输各持续至少 180 秒。每 10 秒采样容器内存并检查健康状态，分别记录容器内存峰值和 Xray 进程峰值 RSS。出现 OOM、重启或传输错误时测试失败。
+- 所有传输禁用重试，校验 SHA-256 和代理双向字节数。测试结果写入 Actions 摘要和日志中的 `BENCH` 行。回环测试不启动 cloudflared，客户端、TLS 代理和数据源均在受限容器之外。真实 PaaS 和 Tunnel 仍需另测。

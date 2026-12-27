@@ -1,0 +1,32 @@
+{
+  "mihomo-1.19.32": {
+    "amd64": {
+      "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.32/mihomo-linux-amd64-compatible-v1.19.32.gz",
+      "sha256": "ba3ce607747a07f948fc35780e108a4a7c7f552a38b9bd4d115f313ebcb89c20"
+    },
+    "arm64": {
+      "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.32/mihomo-linux-arm64-v1.19.32.gz",
+      "sha256": "9dd862e28b46ff7d775f169cceebc28deccaa0a9e804237d421cd2571e0caba0"
+    }
+  },
+  "flclash-0.9.6": {
+    "amd64": {
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-linux-amd64.deb",
+      "sha256": "e5ebe87a9132f01922796ca0c36bebc8f57a669e66c853ec2e5e50afaceed239"
+    },
+    "arm64": {
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-linux-arm64.deb",
+      "sha256": "98b9624f5bcc9fd9fd41029aabc7deb620ad332d5c4f1a517f26870e3ca91aa3"
+    }
+  },
+  "flclash-0.9.7": {
+    "amd64": {
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-linux-amd64.deb",
+      "sha256": "e4a6f40e77fd4d8653c98675012f2290602e8af73bde0f6e3750c62de740a999"
+    },
+    "arm64": {
+      "url": "https://github.com/concord-net/FlClash/releases/download/v0.9.7/FlClash-0.9.7-linux-arm64.deb",
+      "sha256": "36b2aae18cb75281251a520d6c528b2d6159a7044d1bb6153c8e5ba7a6130673"
+    }
+  }
+}

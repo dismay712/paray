@@ -56,6 +56,7 @@ jobs:
           cache-from: type=gha,scope=${{ env.NAME }}
           cache-to: type=gha,mode=max,scope=${{ env.NAME }}
       - name: Load native image and verify runtime
+        id: runtime
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends skopeo
@@ -68,6 +69,62 @@ jobs:
           docker run --rm -v "$PWD/scan.tar:/scan.tar:ro" \
             aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
             image --input /scan.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+      # PR-only suites use port 8488 in turn. Report failures independently.
+      - name: Set up Node.js for the XHTTP bridge
+        id: bridge
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.runtime.outcome == 'success' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check out the PR base for the reference client
+        id: base
+        if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .ci-base
+          persist-credentials: false
+      - name: Build the reference client locally
+        id: baseline
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .ci-base
+          target: ${{ matrix.variant }}
+          platforms: linux/${{ matrix.arch }}
+          tags: paray:base-${{ env.NAME }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=${{ env.NAME }}
+      - name: XHTTP - HTTP/2 to HTTP/1.1 origin
+        if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
+        timeout-minutes: 3
+        run: python3 tests/xhttp_smoke.py "paray:$NAME" --h1-origin
+      - name: Install YAML support for the documented Clash profile
+        id: clash
+        if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
+        run: sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: XHTTP - Mihomo and FlClash Concord HTTP/1.1 echo
+        if: ${{ !cancelled() && steps.clash.outcome == 'success' }}
+        timeout-minutes: 6
+        run: /usr/bin/python3 tests/clash_smoke.py "paray:$NAME" --cache "$RUNNER_TEMP/paray-clients"
+      - name: XHTTP - Mihomo and FlClash Concord rate-limited uploads
+        if: ${{ !cancelled() && steps.clash.outcome == 'success' }}
+        timeout-minutes: 13
+        run: /usr/bin/python3 tests/clash_smoke.py "paray:$NAME" --cache "$RUNNER_TEMP/paray-clients" --long
+      - name: XHTTP - rate-limited upload with PR base client
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          docker run --rm --network none --entrypoint xray "paray:base-$NAME" version
+          python3 tests/xhttp_smoke.py "paray:$NAME" --h1-origin --long --client-image "paray:base-$NAME"
+      - name: XHTTP - rate-limited upload with candidate client
+        if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          docker run --rm --network none --entrypoint xray "paray:$NAME" version
+          python3 tests/xhttp_smoke.py "paray:$NAME" --h1-origin --long --client-image "paray:$NAME"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         with:
@@ -76,6 +133,55 @@ jobs:
           retention-days: 2
           compression-level: 0
           if-no-files-found: error
+
+  # Keep the clients on separate native runners so they don't share a bandwidth budget.
+  xhttp-perf:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [mihomo-1.19.32, flclash-0.9.6, flclash-0.9.7]
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    env:
+      CLIENT: ${{ matrix.client }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: lite
+          platforms: linux/${{ matrix.arch }}
+          tags: paray:perf
+          load: true
+          push: false
+          cache-from: type=gha,scope=lite-${{ matrix.arch }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Prepare performance tests
+        id: ready
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: Default packet-up throughput (0 and 100 ms POST delay)
+        timeout-minutes: 8
+        run: /usr/bin/python3 tests/xhttp_perf.py paray:perf "$CLIENT" --cache "$RUNNER_TEMP/paray-clients"
+      - name: Duplex soak (1 CPU, 128 MiB, no swap)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        timeout-minutes: 7
+        run: /usr/bin/python3 tests/xhttp_perf.py paray:perf "$CLIENT" --memory-mib 128 --cache "$RUNNER_TEMP/paray-clients"
+      - name: Duplex soak (1 CPU, 64 MiB, no swap)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        timeout-minutes: 7
+        run: /usr/bin/python3 tests/xhttp_perf.py paray:perf "$CLIENT" --memory-mib 64 --cache "$RUNNER_TEMP/paray-clients"
 
   publish:
     needs: verify
