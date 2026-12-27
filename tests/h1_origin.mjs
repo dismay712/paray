@@ -6,7 +6,7 @@ import { createSecureServer } from 'node:http2';
 
 const [cert, key, delay] = process.argv.slice(2);
 // One bridge per test client. Detect direct fallback to the loopback echo service.
-const stats = {gets: 0, posts: 0, bytes: 0};
+const stats = {gets: 0, posts: 0, bytes: 0, maxPost: 0, downBytes: 0};
 process.on('SIGTERM', () => {
   writeFileSync(join(dirname(cert), 'bridge.json'), JSON.stringify(stats));
   process.exit(0);
@@ -23,7 +23,12 @@ server.on('request', (incoming, outgoing) => {
   if (incoming.method === 'GET') stats.gets++;
   if (incoming.method === 'POST') {
     stats.posts++;
-    incoming.on('data', chunk => { stats.bytes += chunk.length; });
+    let size = 0;
+    incoming.on('data', chunk => {
+      stats.bytes += chunk.length;
+      size += chunk.length;
+    });
+    incoming.on('end', () => { stats.maxPost = Math.max(stats.maxPost, size); });
   }
   const headers = endToEnd(incoming.headers);
   headers.host = incoming.headers[':authority'];
@@ -36,6 +41,9 @@ server.on('request', (incoming, outgoing) => {
       if (outgoing.destroyed) return;
       outgoing.writeHead(response.statusCode, endToEnd(response.headers));
       outgoing.flushHeaders(); // The downlink can be idle until the first upload.
+      if (incoming.method === 'GET') {
+        response.on('data', chunk => { stats.downBytes += chunk.length; });
+      }
       response.pipe(outgoing);
     };
     // Hold POST replies in the long test so some are in flight during XMUX rotation.

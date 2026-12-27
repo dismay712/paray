@@ -1,12 +1,12 @@
 """Test the pinned Mihomo binary and FlClash's bundled Linux Concord cores."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from copy import deepcopy
 import gzip
 import hashlib
 from http.server import ThreadingHTTPServer
 import json
-import os
 from pathlib import Path
 import platform
 import re
@@ -68,15 +68,13 @@ def client_profile(node, directory, user_id, tls_port, socks_port, long):
     }
 
 
-def test_client(name, asset, root, cache, origin_port, user_id, node, long):
-    directory = root / name
-    directory.mkdir()
-    command = unpack(asset, directory, cache)
+@contextmanager
+def client_proxy(command, directory, user_id, node, *, delay_ms, long=False):
     home = directory / "home"
     home.mkdir()
     profile = directory / "profile.yaml"
     log = directory / "client.log"
-    with ingress(directory, node["servername"], h1_origin=True, delay_ms=100 if long else 0) as port:
+    with ingress(directory, node["servername"], h1_origin=True, delay_ms=delay_ms) as port:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             socks_port = sock.getsockname()[1]
@@ -98,12 +96,11 @@ def test_client(name, asset, root, cache, origin_port, user_id, node, long):
                         time.sleep(.1)
                 else:
                     raise RuntimeError("local proxy did not start")
-                start = time.monotonic()
-                # Some packet-up clients wait for every delayed POST response.
-                size = transfer(directory, socks_port, origin_port, long, long_timeout=600)
-                elapsed = time.monotonic() - start
+                yield socks_port
+                if proc.poll() is not None:
+                    raise RuntimeError(f"client exited with {proc.returncode}")
             except Exception:
-                print(name, log.read_text(errors="replace")[-3000:], flush=True)
+                print(directory.name, log.read_text(errors="replace")[-3000:], flush=True)
                 raise
             finally:
                 proc.terminate()
@@ -111,6 +108,18 @@ def test_client(name, asset, root, cache, origin_port, user_id, node, long):
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+
+
+def test_client(name, asset, root, cache, origin_port, user_id, node, long):
+    directory = root / name
+    directory.mkdir()
+    command = unpack(asset, directory, cache)
+    with client_proxy(command, directory, user_id, node,
+                      delay_ms=100 if long else 0, long=long) as socks_port:
+        start = time.monotonic()
+        # Some packet-up clients wait for every delayed POST response.
+        size = transfer(directory, socks_port, origin_port, long, long_timeout=600)
+        elapsed = time.monotonic() - start
     stats = json.loads((directory / "bridge.json").read_text())
     # A direct connection to the local echo server could otherwise pass integrity checks.
     if not stats["gets"] or stats["bytes"] < size or stats["posts"] < (size // 4096 if long else 1):
@@ -119,16 +128,21 @@ def test_client(name, asset, root, cache, origin_port, user_id, node, long):
           f"GET={stats['gets']} POST={stats['posts']} via_h2={stats['bytes']}", flush=True)
 
 
+def client_settings():
+    clients = json.loads(Path(__file__).with_name("clients.lock.json").read_text())
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
+    examples = re.findall(r"^```yaml\n(.*?)\n```$", Path("README.md").read_text(), re.M | re.S)
+    node, = [p for p in yaml.safe_load(examples[0]) if p["name"] == "Cloudflare-Tunnel"]
+    return clients, arch, node
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image")
     parser.add_argument("--long", action="store_true")
     parser.add_argument("--cache", type=Path, help="Directory for verified release archives")
     args = parser.parse_args()
-    clients = json.loads(Path(__file__).with_name("clients.lock.json").read_text())
-    arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
-    examples = re.findall(r"^```yaml\n(.*?)\n```$", Path("README.md").read_text(), re.M | re.S)
-    node, = [p for p in yaml.safe_load(examples[0]) if p["name"] == "Cloudflare-Tunnel"]
+    clients, arch, node = client_settings()
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Echo) as origin:
         root = Path(tmp).resolve()
         cache = args.cache or root

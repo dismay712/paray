@@ -236,3 +236,17 @@ python3 tests/clash_smoke.py paray:lite --long
 ~~~
 
 三款客户端并行连接同一候选服务端，各自使用独立的回环端口、TLS 证书指纹和 HTTP/2 转 HTTP/1.1 代理。配置取自上面的 Cloudflare-Tunnel 节点。短测校验 2 MiB 回显，长测校验 10 MiB 上传摘要，并核实每个客户端实际通过代理的字节数和至少 2560 个 POST。长测沿用 4 KiB 分片上限和 100 ms 响应延迟，100 KiB/s 是上传限速上限，串行等待响应的内核允许用时最多 600 秒。结果仅覆盖本地内核互通，不包含图形界面、移动端 VPN 或真实 Tunnel。
+
+#### 默认分片吞吐和低内存持续传输
+
+PR 的 `xhttp-perf` 在独立的 amd64 和 arm64 运行器上分别测试三个 Linux 内核。服务端为本次 PR 的 lite 镜像，使用上面的 HTTP/2 转 HTTP/1.1 代理。客户端沿用示例中的 `packet-up`，不覆盖分片大小。可将下列命令中的 `mihomo-1.19.32` 换成 `flclash-0.9.6` 或 `flclash-0.9.7`。
+
+~~~sh
+python3 tests/xhttp_perf.py paray:lite mihomo-1.19.32
+python3 tests/xhttp_perf.py paray:lite mihomo-1.19.32 --memory-mib 128
+python3 tests/xhttp_perf.py paray:lite mihomo-1.19.32 --memory-mib 64
+~~~
+
+- 吞吐测试不限制速率，先上传再下载，每个方向各传 3 次 32 MiB。以有效载荷除以 curl 总耗时，取中位数。分别测量无额外延迟和每个 POST 响应延迟 100 ms 的情况，后者仅模拟回包等待时间。记录代理实际收到的最大 POST 请求体，运行器间的差异会影响结果。
+- 持续测试仅限制服务端容器，使用 cgroup v2、1 核、指定的内存上限和零交换空间。上传和下载并发进行，每个方向各 192 MiB，curl 各限速 1 MiB/s，要求两条传输各持续至少 180 秒。每 10 秒采样容器内存并检查健康状态，分别记录容器内存峰值和 Xray 进程峰值 RSS。出现 OOM、重启或传输错误时测试失败。
+- 所有传输禁用重试，校验 SHA-256 和代理双向字节数。测试结果写入 Actions 摘要和日志中的 `BENCH` 行。回环测试不启动 cloudflared，客户端、TLS 代理和数据源均在受限容器之外。真实 PaaS 和 Tunnel 仍需另测。
