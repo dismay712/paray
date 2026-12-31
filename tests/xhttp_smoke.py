@@ -49,6 +49,8 @@ def server_image(image, directory, origin_port, user_id, *mounts):
     })
     server_file = directory / "server.json"
     server_file.write_text(json.dumps(server))
+    # These synthetic bind mounts must be readable even under a restrictive host umask.
+    server_file.chmod(0o644)
 
     container = docker("run", "-d", "--network", "host", "-e", f"WEBJS_UUID={user_id}",
                        "-v", f"{server_file}:/etc/paray/config.json:ro",
@@ -62,9 +64,12 @@ def server_image(image, directory, origin_port, user_id, *mounts):
         else:
             raise RuntimeError("Xray did not become healthy")
 
+        uid = docker("exec", container, "id", "-u")
+        if uid == "0":
+            raise RuntimeError("Server must run as a non-root user")
         for service in ("cloudflared", "komari"):
             state = docker("exec", container, "s6-svstat", "-o", "up,wantedup",
-                           f"/run/service/{service}")
+                           f"/tmp/paray-{uid}/service/{service}")
             if state != "false false":
                 raise RuntimeError(f"{service} should be down with restart disabled: {state}")
 
@@ -115,11 +120,18 @@ def test_image(image, directory, origin_port, client, tls_port, args):
     client["inbounds"] = [{"listen": "127.0.0.1", "port": socks_port, "protocol": "socks"}]
     client_file = directory / "client.json"
     client_file.write_text(json.dumps(client))
+    client_file.chmod(0o644)
+    (directory / "cert.pem").chmod(0o644)
+    limits = []
+    if args.paas:
+        limits = ["--user", "23456:23456", "--cap-drop", "ALL",
+                  "--security-opt", "no-new-privileges", "--read-only",
+                  "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,mode=1777"]
 
     peer = None
-    with server_image(image, directory, origin_port, user_id,
-                      "-v", f"{client_file}:/tmp/client.json:ro",
-                      "-v", f"{directory / 'cert.pem'}:/tmp/ca.pem:ro") as container:
+    with server_image(image, directory, origin_port, user_id, *limits,
+                      "-v", f"{client_file}:/etc/paray/client.json:ro",
+                      "-v", f"{directory / 'cert.pem'}:/etc/paray/ca.pem:ro") as container:
         if args.client_image:
             peer = docker("run", "-d", "--pull=never", "--network", "host",
                           "-e", "SSL_CERT_FILE=/tmp/ca.pem",
@@ -128,8 +140,8 @@ def test_image(image, directory, origin_port, client, tls_port, args):
                           "--entrypoint", "/usr/local/bin/xray", args.client_image,
                           "run", "-config", "/tmp/client.json")
         else:
-            docker("exec", "-d", "-e", "SSL_CERT_FILE=/tmp/ca.pem", container, "sh", "-c",
-                   "exec xray run -config /tmp/client.json >/tmp/client.log 2>&1")
+            docker("exec", "-d", "-e", "SSL_CERT_FILE=/etc/paray/ca.pem", container, "sh", "-c",
+                   "exec xray run -config /etc/paray/client.json >/tmp/client.log 2>&1")
         try:
             transfer(directory, socks_port, origin_port, args.long)
             print(outbound["streamSettings"]["tlsSettings"]["serverName"], flush=True)
@@ -148,6 +160,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", help="Server image, also the default client")
     parser.add_argument("--client-image", help="Use another local paray image for the client")
+    parser.add_argument("--paas", action="store_true",
+                        help="Run the server with an arbitrary UID, no capabilities and read-only root")
     parser.add_argument("--h1-origin", action="store_true",
                         help="Use the Tunnel example through a local h2 to HTTP/1.1 bridge (Node.js 22+)")
     parser.add_argument("--long", action="store_true",

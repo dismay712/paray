@@ -1,11 +1,12 @@
 #!/bin/sh
+set -eu
 
 exec 2>&1
+cd "$PARAY_RUNTIME/tunnel-home"
 
-exec s6-setuidgid tunnel \
-    env -i \
+exec env -i \
     PATH=/usr/local/bin:/usr/bin:/bin \
-    HOME=/run/paray/tunnel-home \
+    HOME="$PWD" \
     /usr/local/bin/cloudflared \
     --no-autoupdate \
     tunnel \
@@ -13,4 +14,4 @@ exec s6-setuidgid tunnel \
     --protocol "${TUNNEL_TRANSPORT_PROTOCOL:-http2}" \
     --metrics 127.0.0.1:20000 \
     run \
-    --token-file /run/paray/tunnel-token
+    --token-file "$PARAY_RUNTIME/tunnel-token"

@@ -97,10 +97,10 @@ jobs:
           load: true
           push: false
           cache-from: type=gha,scope=${{ env.NAME }}
-      - name: XHTTP - HTTP/2 to HTTP/1.1 origin
+      - name: XHTTP - HTTP/2 to HTTP/1.1 origin under an arbitrary non-root UID
         if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}
         timeout-minutes: 3
-        run: python3 tests/xhttp_smoke.py "paray:$NAME" --h1-origin
+        run: python3 tests/xhttp_smoke.py "paray:$NAME" --h1-origin --paas
       - name: Install YAML support for the documented Clash profile
         id: clash
         if: ${{ !cancelled() && steps.bridge.outcome == 'success' }}

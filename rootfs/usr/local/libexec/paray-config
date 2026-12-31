@@ -1,7 +1,7 @@
 #!/bin/sh
 
 set -eu
-umask 027
+. /usr/local/libexec/paray-runtime
 fail() { printf '[paray] %s\n' "$*" >&2; exit 1; }
 for name in WEBJS_UUID WEBJS_DECR TUNNEL_TOKEN KOMARI_ENDPOINT KOMARI_TOKEN; do
     value=$(printenv "$name" || true)
@@ -32,13 +32,12 @@ case "${KOMARI_REMOTE_CONTROL:-false}" in
     *) fail "KOMARI_REMOTE_CONTROL must be true/false" ;;
 esac
 
-mkdir -p /run/paray/home /run/paray/tunnel-home
-chown 0:0 /run/paray
-chmod 711 /run/paray
-chown 10001:10001 /run/paray/home
-chown 10002:10002 /run/paray/tunnel-home
-chmod 700 /run/paray/home /run/paray/tunnel-home
-tmp=$(mktemp -d /run/paray/.init.XXXXXX)
+if [ ! -d "$runtime" ]; then
+    mkdir -m 700 "$runtime" || fail "a writable /tmp is required"
+fi
+check_runtime
+mkdir -p "$runtime/home" "$runtime/tunnel-home" "$runtime/komari-home"
+tmp=$(mktemp -d "$runtime/.init.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 jq --arg level "${XRAY_LOG_LEVEL:-none}" '
@@ -46,7 +45,9 @@ jq --arg level "${XRAY_LOG_LEVEL:-none}" '
   | .inbounds[0].settings.clients[0].id = env.WEBJS_UUID
   | .inbounds[0].settings.decryption = env.WEBJS_DECR
 ' /etc/paray/config.json > "$tmp/config.json"
-if ! timeout 20 /usr/local/bin/xray run -test -config "$tmp/config.json" > "$tmp/check.log" 2>&1; then
+if ! env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$runtime/home" \
+    XRAY_LOCATION_ASSET=/usr/local/share/xray \
+    timeout 20 /usr/local/bin/xray run -test -config "$tmp/config.json" > "$tmp/check.log" 2>&1; then
     fail "Xray configuration is invalid; check WEBJS_UUID, WEBJS_DECR and the template"
 fi
 
@@ -70,10 +71,7 @@ if [ -n "${KOMARI_ENDPOINT:-}${KOMARI_TOKEN:-}" ]; then
     ' \
         /etc/paray/komari.json > "$tmp/komari.json"
 fi
-chown 0:10001 "$tmp/config.json"
-chown 0:10002 "$tmp/tunnel-token"
-chmod 640 "$tmp/config.json" "$tmp/tunnel-token"
-chmod 600 "$tmp/komari.json"
 for name in config.json tunnel-token komari.json; do
-    mv -f "$tmp/$name" "/run/paray/$name"
+    chmod 400 "$tmp/$name"
+    mv -f "$tmp/$name" "$runtime/$name"
 done

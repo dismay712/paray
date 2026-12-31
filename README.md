@@ -1,6 +1,6 @@
 # paray
 
-运行在 PaaS 平台的 xray
+以非 root 用户运行在 PaaS 平台上的 Xray
 
 ![License](https://img.shields.io/badge/license-MIT-green) [![Build And Push](https://github.com/dismay712/paray/actions/workflows/build-and-push.yml/badge.svg?branch=main&event=workflow_dispatch)](https://github.com/dismay712/paray/actions/workflows/build-and-push.yml) [![Docker Pulls](https://img.shields.io/docker/pulls/znxr/paray)](https://hub.docker.com/r/znxr/paray)
 
@@ -22,6 +22,19 @@ Alpine 3.24 的 BusyBox 最低版本为 `1.37.0-r35`。如果某一架构的镜�
 
 精简 geoip.dat 单独获取，仅含 CN、PRIVATE，保留 IPv4/IPv6。
 
+### 在非 root PaaS 上运行
+
+full 和 lite 均默认以 `10001:10001` 启动。平台可以指定其他非零 UID 和 GID，无需在镜像中为它添加用户。保留镜像入口，设置 `WEBJS_UUID`，将平台的 HTTP 入口指向容器端口 `8488`。如果平台限制根文件系统为只读，请为每个容器提供独立、可写的 `/tmp`。运行时无需写入 `/run`、切换用户或添加 Linux capabilities。
+
+下面的例子在 Linux 上用本地构建的 lite 镜像模拟平台指定的 UID。请在启动前将 `WEBJS_UUID` 导出为自己的 UUID。使用默认用户时可以去掉 `--user`。
+
+~~~sh
+docker run --rm --user 23456:23456 --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -e WEBJS_UUID -p 127.0.0.1:8488:8488 paray:lite
+~~~
+
 ### 环境变量
 
 | 环境变量     | 说明                                                         |
@@ -34,7 +47,7 @@ Alpine 3.24 的 BusyBox 最低版本为 `1.37.0-r35`。如果某一架构的镜�
 | TUNNEL_TRANSPORT_PROTOCOL | cloudflared 到 Cloudflare 边缘的协议，可选 `http2`（默认）、`auto` 或 `quic` |
 | KOMARI_ENDPOINT | 可选，Komari 面板地址，必须使用 HTTPS |
 | KOMARI_TOKEN | 启用 Komari 时与 endpoint 一起提供 |
-| KOMARI_REMOTE_CONTROL | 默认 `false`，显式设为 `true` 才允许面板远程控制容器内的 root Agent |
+| KOMARI_REMOTE_CONTROL | 默认 `false`，显式设为 `true` 才允许面板以容器的非 root 用户执行远程操作 |
 
 lite 镜像如果配置了 Komari 凭据会在初始化时报错。
 
@@ -42,10 +55,11 @@ lite 镜像如果配置了 Komari 凭据会在初始化时报错。
 
 #### 升级与权限
 
-- **Komari 仍以容器 root 运行。** 如果之前使用面板终端或命令任务，请确认面板可信，再设置 `KOMARI_REMOTE_CONTROL=true`。监控上报无需开启远程控制。面板 URL 必须以 `https://` 开头，Agent 校验证书并禁用自动更新。启用远程控制时，面板能以 root 权限访问容器内其他服务的凭据。Agent 1.7.0 也支持向已认证面板返回自身启动配置。
-- Xray 使用 UID 10001，cloudflared 使用 UID 10002。生成的配置与 Tunnel 令牌分别只允许对应服务和 root 读取。Komari 配置仅供 root 读取。服务启动时清理继承的环境变量。
-- `WEBJS_UUID`、`WEBJS_DECR`、`TUNNEL_TOKEN`、`KOMARI_ENDPOINT`、`KOMARI_TOKEN` 均可使用同名的 `_FILE` 变量指向密钥文件，例如 `TUNNEL_TOKEN_FILE=/run/secrets/tunnel`。原文件应只允许 root 读取，同一参数不要同时设置值和文件路径。直接注入环境变量时，平台管理者仍可查看容器初始环境。
-- 在容器内运行 `paray-status` 查看 Xray 进程状态、退出次数及当前进程的内存峰值。退出计数包含主动重启，在 `/run/paray` 被清理后重置。诊断日志仍可能包含域名等信息，排障后建议恢复 `none`。
+- 从 v3.4 升级时，请移除 `--user 0` 或平台上的 root 覆盖设置。入口会拒绝 UID 0。安装软件包所需的权限只用于构建镜像。
+- s6、Xray、cloudflared 和 Komari 使用同一非 root UID。每个服务有自己的工作目录和 HOME。服务启动时清理继承的环境变量。运行目录 `/tmp/paray-<UID>` 权限为 `0700`，生成的配置和令牌权限为 `0400`。**同一 UID 的进程可以读取彼此的凭据**。如果需要服务间的凭据隔离，请分开部署。
+- `WEBJS_UUID`、`WEBJS_DECR`、`TUNNEL_TOKEN`、`KOMARI_ENDPOINT`、`KOMARI_TOKEN` 可通过同名的 `_FILE` 变量引用密钥文件，例如 `TUNNEL_TOKEN_FILE=/run/secrets/tunnel`。挂载文件及其父目录须允许实际运行用户读取和访问。原先仅 root 可读的密钥需要调整属主或组权限。同一参数不要同时设置值和文件路径。直接注入时平台管理者仍可查看容器初始环境。
+- Komari 默认仅监控，禁用自动更新，要求 HTTPS 并校验证书。启用 `KOMARI_REMOTE_CONTROL=true` 后，受信任的面板能够以服务 UID 访问容器内的配置与令牌，不能执行需要 root 的管理操作。Agent 1.7.0 也支持向已认证面板返回自身启动配置。
+- 在容器内使用 `healthcheck` 检查就绪状态，使用 `paray-status` 查看 Xray 进程状态、退出次数和当前进程的内存峰值。退出计数包含主动重启，清理运行目录后重置。诊断日志仍可能包含域名等信息，排障后建议恢复 `none`。
 
 ### 配置
 
@@ -206,7 +220,7 @@ for variant in full lite; do
 done
 ~~~
 
-运行时测试在隔离网络中检查凭据权限、私网路由和服务重启。传输测试使用临时证书模拟 TLS 终止，分别验证两份客户端示例的 HTTP/2 和 2 MiB 上传下载。真实 PaaS 或 Tunnel 的连通性须在部署环境确认。cloudflared 2026.12.2 要求到 Cloudflare 边缘的连接支持 TLS 1.3。
+运行时测试在隔离网络中检查默认用户和任意 UID、凭据权限、私网路由及服务重启。Tunnel 启动脚本使用本地替身检查参数和令牌文件。传输测试使用临时证书模拟 TLS 终止，分别验证两份客户端示例的 HTTP/2 和 2 MiB 上传下载。真实 PaaS 或 Tunnel 的连通性须在部署环境确认。cloudflared 2026.12.2 要求到 Cloudflare 边缘的连接支持 TLS 1.3。
 
 CI 在 amd64 和 arm64 原生运行器上分别构建、测试并扫描。Trivy 报告高危或严重漏洞时阻止发布。工作流每周检查上游版本，也可以运行 `python3 tests/lock.py --upstream`。手动复核依赖变更后，随 PR 同步锁文件、Dockerfile 和补丁。
 
@@ -217,11 +231,12 @@ CI 在 amd64 和 arm64 原生运行器上分别构建、测试并扫描。Trivy 
 PR 工作流在四组镜像上分别运行以下测试。手动复现时，在 Linux 上先按上面的步骤构建候选镜像。旧客户端对照测试还需将旧版 paray 镜像保存在本机。以下示例假设候选镜像叫 `paray:lite`，旧镜像叫 `paray:baseline`。请把镜像名换成实际值。
 
 ~~~sh
-python3 tests/xhttp_smoke.py paray:lite --h1-origin
+python3 tests/xhttp_smoke.py paray:lite --h1-origin --paas
 python3 tests/xhttp_smoke.py paray:lite --h1-origin --long --client-image paray:baseline
 python3 tests/xhttp_smoke.py paray:lite --h1-origin --long --client-image paray:lite
 ~~~
 
+- `--paas` 使用 UID/GID 23456、只读根文件系统和不可执行的临时目录，同时禁用提权并移除所有 Linux capabilities。
 - `--h1-origin` 使用第二份 Xray 示例，由本地 Node.js 22 或更高版本终止 TLS，把客户端的 HTTP/2 请求转为 HTTP/1.1 回源。只使用标准模块，监听本机回环地址。测试不连接 Cloudflare，也不需要 Tunnel 令牌。
 - `--long` 以 100 KiB/s 上传 10 MiB，校验接收端返回的 SHA-256。仅在临时客户端里把每个 POST 限制为 4 KiB，让一次上传至少产生 2560 个 POST，覆盖多次 XMUX 切换。每次上传约需 102 秒。和 `--h1-origin` 合用时，代理还会将 POST 响应推迟 100 毫秒，以便观察连接复用切换时的行为。此项不模拟接收端持续慢读或内存耗尽。
 - `--client-image` 只切换客户端内核。请分别记录两次长上传的结果和服务端的 `peak_rss_kib`、`xray_exits`。真实隧道还需用单独的测试域名和 Tunnel 验证。

@@ -1,11 +1,12 @@
 #!/bin/sh
+set -eu
 
 exec 2>&1
+cd "$PARAY_RUNTIME/home"
 
-exec s6-setuidgid paray \
-    env -i \
+exec env -i \
     PATH=/usr/local/bin:/usr/bin:/bin \
-    HOME=/run/paray/home \
+    HOME="$PWD" \
     XRAY_LOCATION_ASSET=/usr/local/share/xray \
     /usr/local/bin/xray run \
-    -config /run/paray/config.json
+    -config "$PARAY_RUNTIME/config.json"

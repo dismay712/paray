@@ -1,0 +1,17 @@
+# Shared by initialization, healthcheck and status. Ignore caller-supplied paths.
+umask 077
+uid=$(id -u)
+if [ "$uid" = 0 ]; then
+    echo '[paray] Run this image as a non-root UID (default 10001).' >&2
+    exit 1
+fi
+runtime=/tmp/paray-$uid
+
+# Only reuse private state belonging to this UID after a container restart.
+check_runtime() {
+    if [ -L "$runtime" ] || [ ! -d "$runtime" ] ||
+        [ "$(stat -c '%u:%a' "$runtime")" != "$uid:700" ]; then
+        echo "[paray] Missing or unsafe runtime directory: $runtime" >&2
+        exit 1
+    fi
+}
