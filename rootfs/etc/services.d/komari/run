@@ -1,15 +1,17 @@
 #!/bin/sh
+set -eu
 
 exec 2>&1
 
-cd /root
+cd "$PARAY_RUNTIME/komari-home"
+user=$(id -un 2>/dev/null) || user=$(id -u)
 
 exec env -i \
     PATH=/usr/local/bin:/usr/bin:/bin \
-    HOME=/root \
-    USER=root \
-    LOGNAME=root \
+    HOME="$PWD" \
+    USER="$user" \
+    LOGNAME="$user" \
     SHELL=/bin/sh \
     TERM=xterm-256color \
     /usr/local/bin/komari-agent \
-    --config /run/paray/komari.json
+    --config "$PARAY_RUNTIME/komari.json"

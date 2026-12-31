@@ -46,11 +46,7 @@ RUN apk upgrade --no-cache && apk add --no-cache \
         s6 \
     && addgroup -g 10001 paray \
     && adduser -D -H -u 10001 -G paray \
-        -h /run/paray/home \
-        -s /sbin/nologin paray \
-    && addgroup -g 10002 tunnel \
-    && adduser -D -H -u 10002 -G tunnel \
-        -h /run/paray/tunnel-home -s /sbin/nologin tunnel
+        -h /tmp/paray-10001/home -s /sbin/nologin paray
 
 # Alpine mirrors can lag on a single architecture. Rebuild the stable
 # distribution package only while the installed version lacks its fixes.
@@ -109,6 +105,8 @@ RUN chmod 755 \
 ENV PATH=/usr/local/bin:/usr/bin:/bin \
     XRAY_LOCATION_ASSET=/usr/local/share/xray
 
+# Both variants inherit a numeric non-root identity. Platforms may override it.
+USER 10001:10001
 EXPOSE 8488
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \

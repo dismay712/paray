@@ -2,20 +2,27 @@
 
 set -eu
 
+. /usr/local/libexec/paray-runtime
 /usr/local/libexec/paray-config
 
-rm -rf /run/service
-mkdir -p /run/service
-
-cp -a /etc/services.d/. /run/service/
-if [ ! -s /run/paray/tunnel-token ]; then
-    : > /run/service/cloudflared/down
+# Keep executable code on the read-only image, even when /tmp is noexec.
+scan=$runtime/service
+rm -rf "$scan"
+mkdir "$scan"
+for service in xray cloudflared komari; do
+    mkdir "$scan/$service"
+    ln -s "/etc/services.d/$service/run" "$scan/$service/run"
+done
+ln -s /etc/services.d/xray/finish "$scan/xray/finish"
+if [ ! -s "$runtime/tunnel-token" ]; then
+    : > "$scan/cloudflared/down"
 fi
-if [ ! -s /run/paray/komari.json ]; then
-    : > /run/service/komari/down
+if [ ! -s "$runtime/komari.json" ]; then
+    : > "$scan/komari/down"
 fi
 
-# Only the selected transport is needed by the supervisor's children.
+# Do not pass injected credentials to the supervisor or its children.
 exec env -i PATH=/usr/local/bin:/usr/bin:/bin \
+    PARAY_RUNTIME="$runtime" \
     TUNNEL_TRANSPORT_PROTOCOL="${TUNNEL_TRANSPORT_PROTOCOL:-http2}" \
-    s6-svscan /run/service
+    s6-svscan "$scan"
